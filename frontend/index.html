@@ -1,0 +1,1034 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SBC Geocoding Engine</title>
+
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --sidebar-w: 430px;
+      --accent: #2563eb;
+      --accent-light: #dbeafe;
+      --green: #16a34a;
+      --amber: #d97706;
+      --red: #dc2626;
+      --purple: #7c3aed;
+      --muted: #6b7280;
+      --border: #e5e7eb;
+      --surface: #f9fafb;
+      --card: #ffffff;
+      --text: #111827;
+      --text-sm: #374151;
+      --radius: 10px;
+      --shadow: 0 1px 3px rgba(0,0,0,.1), 0 1px 2px rgba(0,0,0,.06);
+      --shadow-lg: 0 10px 15px -3px rgba(0,0,0,.1), 0 4px 6px -2px rgba(0,0,0,.05);
+    }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      display: flex; height: 100dvh; overflow: hidden;
+      background: var(--surface); color: var(--text); font-size: 14px;
+    }
+
+    /* Sidebar */
+    #sidebar {
+      width: var(--sidebar-w); min-width: var(--sidebar-w);
+      display: flex; flex-direction: column;
+      border-right: 1px solid var(--border);
+      background: var(--card); overflow: hidden;
+    }
+    #sidebar-header { padding: 16px 20px 13px; border-bottom: 1px solid var(--border); }
+    #sidebar-header h1 {
+      font-size: 16px; font-weight: 700;
+      display: flex; align-items: center; gap: 8px;
+    }
+    .status-dot { width: 9px; height: 9px; border-radius: 50%; background: #9ca3af; flex-shrink: 0; }
+    #status-text { font-size: 11px; color: var(--muted); margin-top: 3px; line-height: 1.4; }
+
+    /* Tabs */
+    #tabs { display: flex; border-bottom: 1px solid var(--border); background: var(--surface); }
+    .tab {
+      flex: 1; padding: 10px 0; font-size: 13px; font-weight: 500;
+      color: var(--muted); text-align: center; cursor: pointer;
+      border-bottom: 2px solid transparent;
+      transition: color .15s, border-color .15s; user-select: none;
+    }
+    .tab.active { color: var(--accent); border-color: var(--accent); background: var(--card); }
+    .tab:hover:not(.active) { color: var(--text-sm); }
+
+    .tab-panel { display: none; padding: 14px 16px 10px; }
+    .tab-panel.active { display: block; }
+
+    /* Input */
+    .input-group { position: relative; margin-bottom: 9px; }
+    .input-group label {
+      display: block; font-size: 10px; font-weight: 700;
+      color: var(--muted); text-transform: uppercase; letter-spacing: .06em; margin-bottom: 4px;
+    }
+    .input-group input {
+      width: 100%; padding: 8px 11px; border: 1px solid var(--border);
+      border-radius: 7px; font-size: 14px; color: var(--text); background: var(--card);
+      transition: border-color .15s, box-shadow .15s; outline: none;
+    }
+    .input-group input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(37,99,235,.12); }
+    .input-row { display: flex; gap: 8px; }
+    .input-row .input-group { flex: 1; }
+
+    /* Autocomplete dropdown */
+    .suggest-dropdown {
+      position: absolute; top: 100%; left: 0; right: 0;
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: 7px; margin-top: 3px;
+      box-shadow: var(--shadow-lg); z-index: 1000;
+      max-height: 210px; overflow-y: auto; display: none;
+    }
+    .suggest-dropdown.open { display: block; }
+    .suggest-item {
+      padding: 8px 11px; cursor: pointer; font-size: 13px;
+      border-bottom: 1px solid var(--border);
+      transition: background .1s;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .suggest-item:last-child { border-bottom: none; }
+    .suggest-item:hover, .suggest-item.focused { background: var(--accent-light); color: var(--accent); }
+
+    /* Buttons */
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      padding: 8px 16px; border-radius: 7px; font-size: 13px; font-weight: 600;
+      cursor: pointer; border: none; transition: background .15s, transform .1s; width: 100%;
+    }
+    .btn:active { transform: scale(.98); }
+    .btn-primary { background: var(--accent); color: #fff; }
+    .btn-primary:hover { background: #1d4ed8; }
+    .btn:disabled { opacity: .6; cursor: not-allowed; }
+
+    /* History */
+    #history-wrap { padding: 0 16px 10px; }
+    #history-wrap h3 { font-size: 10px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; margin-bottom: 7px; }
+    .history-item {
+      display: flex; align-items: center; justify-content: space-between; gap: 6px;
+      padding: 5px 9px; background: var(--surface);
+      border: 1px solid var(--border); border-radius: 6px;
+      cursor: pointer; font-size: 12px; color: var(--text-sm);
+      margin-bottom: 4px; transition: background .1s;
+      overflow: hidden;
+    }
+    .history-item:hover { background: var(--accent-light); border-color: #bfdbfe; }
+    .history-item span:first-child { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .hist-badge { font-size: 11px; font-weight: 700; flex-shrink: 0; }
+
+    .divider { height: 1px; background: var(--border); margin: 0 16px; }
+
+    /* Results section */
+    #results-section { flex: 1; overflow-y: auto; padding: 12px 16px 16px; }
+    #results-section::-webkit-scrollbar { width: 5px; }
+    #results-section::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+
+    /* Result card */
+    .result-card {
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: var(--radius); overflow: hidden; box-shadow: var(--shadow);
+    }
+    .rc-header {
+      padding: 12px 14px; border-bottom: 1px solid var(--border);
+      display: flex; align-items: flex-start; justify-content: space-between; gap: 8px;
+    }
+    .rc-title { font-size: 14px; font-weight: 600; line-height: 1.35; }
+    .rc-not-found { font-size: 13px; color: var(--red); font-weight: 500; }
+
+    /* Precision badge */
+    .prec-badge {
+      display: inline-flex; align-items: center; gap: 3px;
+      padding: 3px 8px; border-radius: 20px; font-size: 11px; font-weight: 600; white-space: nowrap; flex-shrink: 0;
+    }
+    /* New precision taxonomy (v2) */
+    .prec-parcel              { background: #dcfce7; color: #15803d; }
+    .prec-structure           { background: #dbeafe; color: #1e40af; }
+    .prec-address_point       { background: #d1fae5; color: #065f46; }
+    .prec-street_interpolated { background: #fef9c3; color: #854d0e; }
+    .prec-street_centroid     { background: #fce7f3; color: #9d174d; }
+    .prec-postcode            { background: #fee2e2; color: #991b1b; }
+    .prec-reverse             { background: #ede9fe; color: #6d28d9; }
+    .prec-place               { background: #fef3c7; color: #92400e; }
+
+    /* Buildings-nearby pill */
+    .bldg-count-row {
+      padding: 9px 14px; border-top: 1px solid var(--border);
+      display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+    }
+    .bldg-pill {
+      display: inline-flex; align-items: center; gap: 6px;
+      background: #eff6ff; border: 1px solid #bfdbfe;
+      border-radius: 20px; padding: 4px 12px;
+      font-size: 13px; font-weight: 600; color: #1e40af;
+    }
+    .bldg-pill .bldg-num { font-size: 18px; font-weight: 800; }
+    .bldg-pill .bldg-lbl { font-size: 11px; font-weight: 500; color: #3b82f6; }
+    .bldg-radius-sel {
+      font-size: 11px; color: var(--muted); display: flex; align-items: center; gap: 4px;
+    }
+    .bldg-radius-sel select {
+      font-size: 11px; border: 1px solid var(--border); border-radius: 5px;
+      padding: 2px 4px; background: var(--card); color: var(--text); cursor: pointer;
+    }
+
+    /* Confidence bar */
+    .conf-wrap { padding: 11px 14px; border-bottom: 1px solid var(--border); }
+    .conf-row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 5px; }
+    .conf-label-txt { font-size: 10px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+    .conf-pct { font-size: 20px; font-weight: 800; }
+    .conf-track { height: 7px; background: var(--border); border-radius: 4px; overflow: hidden; }
+    .conf-fill { height: 100%; border-radius: 4px; transition: width .5s cubic-bezier(.4,0,.2,1); }
+
+    /* Coords */
+    .coords-row {
+      padding: 9px 14px; border-bottom: 1px solid var(--border);
+      display: flex; gap: 14px; flex-wrap: wrap;
+    }
+    .coord { display: flex; flex-direction: column; }
+    .coord-lbl { font-size: 9px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
+    .coord-val { font-family: "SF Mono","Fira Code",monospace; font-size: 13px; margin-top: 1px; }
+
+    /* Detail section */
+    .detail-sec { padding: 10px 14px; border-top: 1px solid var(--border); }
+    .detail-sec h4 { font-size: 10px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; margin-bottom: 7px; }
+    .detail-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 5px 10px; }
+    .d-item { display: flex; flex-direction: column; }
+    .d-lbl { font-size: 9px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+    .d-val { font-size: 13px; margin-top: 1px; font-weight: 500; }
+    .d-val.mono { font-family: "SF Mono","Fira Code",monospace; font-size: 12px; }
+    .d-val a { color: var(--accent); text-decoration: none; }
+    .d-val a:hover { text-decoration: underline; }
+    .source-chip {
+      display: inline-block; padding: 1px 7px; border-radius: 4px;
+      font-size: 11px; font-weight: 600; font-family: monospace;
+      background: var(--surface); border: 1px solid var(--border); color: var(--muted);
+    }
+
+    /* Place results list */
+    .place-list { display: flex; flex-direction: column; gap: 10px; }
+    .place-card {
+      border: 1px solid var(--border); border-radius: 9px;
+      overflow: hidden; cursor: pointer;
+      transition: border-color .15s, box-shadow .15s;
+      background: var(--card);
+    }
+    .place-card:hover { border-color: #93c5fd; box-shadow: 0 0 0 3px rgba(37,99,235,.08); }
+    .place-card.selected { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(37,99,235,.12); }
+
+    /* Place card: top identity section */
+    .place-identity {
+      padding: 10px 12px 8px;
+      border-bottom: 1px solid var(--border);
+    }
+    .place-identity-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+    .place-name { font-size: 13px; font-weight: 700; line-height: 1.3; }
+    .cat-badge {
+      font-size: 10px; font-weight: 600; padding: 2px 7px; border-radius: 4px; flex-shrink: 0;
+      background: #f3f4f6; color: var(--muted); border: 1px solid var(--border); white-space: nowrap;
+    }
+    .place-meta { display: flex; align-items: center; gap: 8px; margin-top: 5px; flex-wrap: wrap; }
+    .place-score-bar { display: flex; align-items: center; gap: 5px; }
+    .place-score-bar .bar-track { width: 54px; height: 4px; background: var(--border); border-radius: 2px; overflow: hidden; }
+    .place-score-bar .bar-fill { height: 100%; border-radius: 2px; }
+    .place-score-num { font-size: 11px; font-weight: 700; color: var(--muted); }
+    .place-coords { font-size: 11px; color: var(--muted); font-family: monospace; }
+    .place-contact { font-size: 11px; color: var(--muted); margin-top: 5px; display: flex; gap: 10px; flex-wrap: wrap; }
+    .place-contact a { color: var(--accent); text-decoration: none; }
+    .place-contact a:hover { text-decoration: underline; }
+
+    /* Place card: geocode section (same visual language as forward result) */
+    .place-geocode {
+      background: var(--surface);
+      padding: 0;
+    }
+    .pgeo-header {
+      padding: 7px 12px 0;
+      display: flex; align-items: center; justify-content: space-between;
+    }
+    .pgeo-label { font-size: 9px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+    .pgeo-conf-row { padding: 6px 12px 4px; display: flex; align-items: center; gap: 8px; }
+    .pgeo-conf-num { font-size: 17px; font-weight: 800; line-height: 1; }
+    .pgeo-conf-track { flex: 1; height: 6px; background: var(--border); border-radius: 3px; overflow: hidden; }
+    .pgeo-conf-fill  { height: 100%; border-radius: 3px; transition: width .5s cubic-bezier(.4,0,.2,1); }
+    .pgeo-addr { padding: 0 12px 6px; font-size: 12px; color: var(--text-sm); font-weight: 500; }
+    .pgeo-addr .dist { font-size: 10px; color: var(--muted); margin-left: 5px; }
+    .pgeo-parcel { padding: 5px 12px 8px; border-top: 1px solid var(--border); }
+    .pgeo-parcel-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 10px; margin-top: 4px; }
+    .pgeo-parcel h5 { font-size: 9px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+    .pgeo-pi { display: flex; flex-direction: column; }
+    .pgeo-pi .pl { font-size: 9px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+    .pgeo-pi .pv { font-size: 12px; font-weight: 500; margin-top: 1px; }
+    .pgeo-pi .pv.mono { font-family: "SF Mono","Fira Code",monospace; font-size: 11px; }
+
+    .place-no-results { text-align: center; color: var(--muted); font-size: 13px; padding: 24px 0; }
+    .place-count { font-size: 11px; color: var(--muted); margin-bottom: 8px; }
+
+    /* Empty / error states */
+    .empty-state {
+      display: flex; flex-direction: column; align-items: center;
+      padding: 28px 16px; text-align: center; color: var(--muted);
+    }
+    .empty-state .icon { font-size: 32px; margin-bottom: 8px; opacity: .5; }
+    .empty-state p { font-size: 12px; line-height: 1.5; }
+
+    /* Spinner */
+    .spinner {
+      display: inline-block; width: 14px; height: 14px;
+      border: 2px solid rgba(255,255,255,.4); border-top-color: #fff;
+      border-radius: 50%; animation: spin .6s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    .hint { font-size: 11px; color: var(--muted); margin-top: 5px; line-height: 1.4; }
+
+    /* Map */
+    #map { flex: 1; z-index: 0; }
+    .leaflet-control-attribution { font-size: 10px !important; }
+
+    /* Map legend */
+    .map-legend {
+      background: rgba(255,255,255,.93); backdrop-filter: blur(6px);
+      border: 1px solid var(--border); border-radius: 8px;
+      padding: 9px 11px; font-size: 12px; line-height: 1.9; box-shadow: var(--shadow);
+    }
+    .map-legend h4 { font-size: 10px; font-weight: 700; color: var(--muted); text-transform: uppercase; margin-bottom: 4px; letter-spacing: .05em; }
+    .legend-row { display: flex; align-items: center; gap: 5px; font-size: 11px; }
+    .legend-dot { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; }
+  </style>
+</head>
+<body>
+
+<!-- Sidebar -->
+<div id="sidebar">
+  <div id="sidebar-header">
+    <h1><span class="status-dot" id="status-dot"></span>SBC Geocoding Engine</h1>
+    <div id="status-text">Connecting…</div>
+  </div>
+
+  <div id="tabs">
+    <div class="tab active" data-tab="forward">Forward</div>
+    <div class="tab" data-tab="reverse">Reverse</div>
+    <div class="tab" data-tab="places">Places</div>
+  </div>
+
+  <!-- ── Forward tab ── -->
+  <div class="tab-panel active" id="panel-forward">
+    <div class="input-group">
+      <label>Address</label>
+      <input id="addr-input" type="text" placeholder="e.g. 1027 E Stowell Rd Santa Maria"
+             autocomplete="off" spellcheck="false" />
+      <div class="suggest-dropdown" id="addr-suggest"></div>
+    </div>
+    <button class="btn btn-primary" id="geocode-btn">
+      <span id="geocode-btn-label">Geocode</span>
+    </button>
+  </div>
+
+  <!-- ── Reverse tab ── -->
+  <div class="tab-panel" id="panel-reverse">
+    <div class="input-row">
+      <div class="input-group">
+        <label>Latitude</label>
+        <input id="lat-input" type="number" step="any" placeholder="34.4208" />
+      </div>
+      <div class="input-group">
+        <label>Longitude</label>
+        <input id="lon-input" type="number" step="any" placeholder="-119.6982" />
+      </div>
+    </div>
+    <p class="hint">Or click anywhere on the map.</p>
+    <div style="height:7px"></div>
+    <button class="btn btn-primary" id="reverse-btn">
+      <span id="reverse-btn-label">Reverse Geocode</span>
+    </button>
+  </div>
+
+  <!-- ── Places tab ── -->
+  <div class="tab-panel" id="panel-places">
+    <div class="input-group">
+      <label>Place Name</label>
+      <input id="place-input" type="text"
+             placeholder="e.g. University of California Santa Barbara"
+             autocomplete="off" spellcheck="false" />
+      <div class="suggest-dropdown" id="place-suggest"></div>
+    </div>
+    <button class="btn btn-primary" id="place-btn">
+      <span id="place-btn-label">Search Places</span>
+    </button>
+  </div>
+
+  <!-- History -->
+  <div class="divider" style="margin-top:10px"></div>
+  <div id="history-wrap" style="display:none; padding-top:10px">
+    <h3>Recent</h3>
+    <div id="history-list"></div>
+  </div>
+  <div class="divider"></div>
+
+  <!-- Results -->
+  <div id="results-section">
+    <div class="empty-state" id="empty-state">
+      <div class="icon">📍</div>
+      <p>Search an address, coordinates, or place name to begin.</p>
+    </div>
+    <div id="result-container" style="display:none"></div>
+  </div>
+</div>
+
+<!-- Map -->
+<div id="map"></div>
+
+<script>
+// ── Constants ────────────────────────────────────────────────────────
+const API = '';
+
+const PREC_META = {
+  parcel:              { label: 'Parcel',             color: '#16a34a', radius: 8   },
+  structure:           { label: 'Structure',          color: '#2563eb', radius: 15  },
+  address_point:       { label: 'Address Point',      color: '#059669', radius: 20  },
+  street_interpolated: { label: 'Street Interpolated',color: '#d97706', radius: 50  },
+  street_centroid:     { label: 'Street Centroid',    color: '#db2777', radius: 150 },
+  postcode:            { label: 'Postcode',           color: '#dc2626', radius: 500 },
+};
+
+function precMeta(p) { return PREC_META[p] || { label: p||'Unknown', color: '#6b7280', radius: 50 }; }
+
+// ── Building count ────────────────────────────────────────────────────
+let _bldgRadius = 250; // metres, shared across forward + reverse
+
+async function fetchBuildingCount(lat, lon, radius) {
+  try {
+    const r = await fetch(`${API}/buildings/count?lat=${lat}&lon=${lon}&radius=${radius}`);
+    const d = await r.json();
+    return d.count ?? 0;
+  } catch(_) { return null; }
+}
+
+function buildingCountHTML(containerId) {
+  return `
+    <div class="bldg-count-row" id="${containerId}">
+      <div class="bldg-pill">
+        <span class="bldg-num" id="${containerId}-num">…</span>
+        <span class="bldg-lbl">buildings<br>nearby</span>
+      </div>
+      <div class="bldg-radius-sel">
+        within
+        <select onchange="updateBldgRadius(this.value,'${containerId}')">
+          <option value="100">100 m</option>
+          <option value="250" selected>250 m</option>
+          <option value="500">500 m</option>
+          <option value="1000">1 km</option>
+        </select>
+      </div>
+    </div>`;
+}
+
+// Called when user changes the radius dropdown; re-fetches for the last known point
+let _lastBldgPt = null;
+async function updateBldgRadius(val, containerId) {
+  _bldgRadius = parseInt(val, 10);
+  if (!_lastBldgPt) return;
+  const el = document.getElementById(containerId + '-num');
+  if (el) el.textContent = '…';
+  const count = await fetchBuildingCount(_lastBldgPt.lat, _lastBldgPt.lon, _bldgRadius);
+  if (el) el.textContent = count != null ? count.toLocaleString() : '—';
+}
+function confColor(c) {
+  if (c >= 0.9) return '#16a34a';
+  if (c >= 0.7) return '#65a30d';
+  if (c >= 0.5) return '#d97706';
+  return '#dc2626';
+}
+
+// ── Map ──────────────────────────────────────────────────────────────
+const map = L.map('map').setView([34.42, -119.70], 13);
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  attribution: '© <a href="https://openstreetmap.org">OpenStreetMap</a>',
+  maxZoom: 20,
+}).addTo(map);
+
+// Legend
+const legend = L.control({ position: 'bottomright' });
+legend.onAdd = () => {
+  const d = L.DomUtil.create('div', 'map-legend');
+  d.innerHTML = `<h4>Precision</h4>` +
+    Object.entries(PREC_META).map(([,v]) =>
+      `<div class="legend-row"><div class="legend-dot" style="background:${v.color}"></div>${v.label}</div>`
+    ).join('') +
+    `<div class="legend-row"><div class="legend-dot" style="background:#7c3aed"></div>Reverse</div>` +
+    `<div class="legend-row"><div class="legend-dot" style="background:#f59e0b"></div>Place</div>`;
+  return d;
+};
+legend.addTo(map);
+
+let layers = [];
+function clearLayers() { layers.forEach(l => map.removeLayer(l)); layers = []; }
+function addLayer(l) { l.addTo(map); layers.push(l); return l; }
+
+// Click-to-reverse
+map.on('click', e => {
+  if (document.getElementById('panel-reverse').classList.contains('active')) {
+    document.getElementById('lat-input').value = e.latlng.lat.toFixed(6);
+    document.getElementById('lon-input').value = e.latlng.lng.toFixed(6);
+    doReverse(e.latlng.lat, e.latlng.lng);
+  }
+});
+
+// ── Tabs ─────────────────────────────────────────────────────────────
+document.querySelectorAll('.tab').forEach(tab => {
+  tab.addEventListener('click', () => {
+    document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+    document.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
+    tab.classList.add('active');
+    document.getElementById('panel-' + tab.dataset.tab).classList.add('active');
+  });
+});
+
+// ── Generic autocomplete factory ─────────────────────────────────────
+function makeAutocomplete(inputId, dropdownId, fetchFn, onSelect) {
+  const input = document.getElementById(inputId);
+  const drop  = document.getElementById(dropdownId);
+  let timer = null, focusIdx = -1;
+
+  input.addEventListener('input', () => {
+    clearTimeout(timer);
+    const q = input.value.trim();
+    if (q.length < 2) { closeDrop(); return; }
+    timer = setTimeout(() => fetchFn(q, items => renderDrop(items)), 200);
+  });
+
+  input.addEventListener('keydown', e => {
+    const items = drop.querySelectorAll('.suggest-item');
+    if (e.key === 'ArrowDown') { focusIdx = Math.min(focusIdx+1, items.length-1); highlight(items); e.preventDefault(); }
+    else if (e.key === 'ArrowUp') { focusIdx = Math.max(focusIdx-1, -1); highlight(items); e.preventDefault(); }
+    else if (e.key === 'Enter') {
+      if (focusIdx >= 0 && items[focusIdx]) { select(items[focusIdx].dataset.value); }
+      else { onSelect(input.value.trim()); }
+      closeDrop();
+    }
+    else if (e.key === 'Escape') closeDrop();
+  });
+
+  document.addEventListener('click', e => {
+    if (!drop.contains(e.target) && e.target !== input) closeDrop();
+  });
+
+  function highlight(items) {
+    items.forEach((it, i) => it.classList.toggle('focused', i === focusIdx));
+  }
+  function renderDrop(items) {
+    if (!items.length) { closeDrop(); return; }
+    drop.innerHTML = items.map(s =>
+      `<div class="suggest-item" data-value="${escAttr(s)}">${escHtml(s)}</div>`
+    ).join('');
+    drop.querySelectorAll('.suggest-item').forEach(el =>
+      el.addEventListener('click', () => select(el.dataset.value))
+    );
+    focusIdx = -1;
+    drop.classList.add('open');
+  }
+  function select(val) {
+    input.value = val;
+    closeDrop();
+    onSelect(val);
+  }
+  function closeDrop() { drop.classList.remove('open'); focusIdx = -1; }
+  return { close: closeDrop };
+}
+
+// ── Forward geocode autocomplete ─────────────────────────────────────
+const addrAC = makeAutocomplete(
+  'addr-input', 'addr-suggest',
+  async (q, cb) => {
+    try {
+      const r = await fetch(`${API}/suggest?q=${enc(q)}&limit=8`);
+      const d = await r.json();
+      cb(d.suggestions || []);
+    } catch(_) { cb([]); }
+  },
+  val => { if (val) doGeocode(); }
+);
+
+document.getElementById('geocode-btn').addEventListener('click', doGeocode);
+document.getElementById('addr-input').addEventListener('keydown', e => {
+  if (e.key === 'Enter') { addrAC.close(); doGeocode(); }
+});
+
+async function doGeocode() {
+  const q = document.getElementById('addr-input').value.trim();
+  if (!q) return;
+  setBtnLoading('geocode-btn', 'geocode-btn-label', true);
+  try {
+    const r = await fetch(`${API}/geocode?q=${enc(q)}`);
+    renderForward(await r.json(), q);
+  } catch(e) { showError(e.message); }
+  finally { setBtnLoading('geocode-btn', 'geocode-btn-label', false, 'Geocode'); }
+}
+
+async function renderForward(data, query) {
+  clearLayers();
+  showResults();
+  if (!data.found) {
+    setResultHTML(notFoundCard(query));
+    return;
+  }
+  const { lat, lon, confidence, precision, matched_address, source,
+          apn, land_use, year_built, sq_footage, net_av, parsed } = data;
+  const pm = precMeta(precision);
+  const cc = confColor(confidence);
+
+  addLayer(L.circleMarker([lat, lon], {
+    radius: 9, fillColor: pm.color, color: '#fff', weight: 2.5, fillOpacity: 1,
+  }).bindPopup(`<b>${escHtml(matched_address)}</b><br>Confidence: ${pct(confidence)}`)).openPopup();
+
+  addLayer(L.circle([lat, lon], {
+    radius: pm.radius, color: pm.color,
+    fillColor: pm.color, fillOpacity: .11, weight: 1.5, dashArray: '4 4',
+  }));
+
+  if (apn) fetchAndDrawParcel(apn, pm.color);
+  map.setView([lat, lon], 17);
+
+  _lastBldgPt = { lat, lon };
+
+  setResultHTML(`
+    <div class="result-card">
+      <div class="rc-header">
+        <div class="rc-title">${escHtml(matched_address || query)}</div>
+        <span class="prec-badge prec-${precision}">${pm.label}</span>
+      </div>
+
+      <div class="conf-wrap">
+        <div class="conf-row">
+          <span class="conf-label-txt">Confidence</span>
+          <span class="conf-pct" style="color:${cc}">${pct(confidence)}</span>
+        </div>
+        <div class="conf-track"><div class="conf-fill" style="width:${confidence*100}%;background:${cc}"></div></div>
+      </div>
+
+      <div class="coords-row">
+        <div class="coord"><span class="coord-lbl">Latitude</span><span class="coord-val">${lat.toFixed(6)}</span></div>
+        <div class="coord"><span class="coord-lbl">Longitude</span><span class="coord-val">${lon.toFixed(6)}</span></div>
+        <div class="coord"><span class="coord-lbl">Source</span><span class="coord-val"><span class="source-chip">${escHtml(source||'—')}</span></span></div>
+      </div>
+
+      ${buildingCountHTML('fwd-bldg')}
+
+      ${parsed ? `
+      <div class="detail-sec">
+        <h4>Parsed Address</h4>
+        <div class="detail-grid">
+          <div class="d-item"><span class="d-lbl">House #</span><span class="d-val mono">${escHtml(parsed.house_number||'—')}</span></div>
+          <div class="d-item"><span class="d-lbl">Road</span><span class="d-val">${escHtml(parsed.road||'—')}</span></div>
+          ${parsed.city?`<div class="d-item"><span class="d-lbl">City</span><span class="d-val">${escHtml(parsed.city)}</span></div>`:''}
+          ${parsed.postcode?`<div class="d-item"><span class="d-lbl">ZIP</span><span class="d-val mono">${escHtml(parsed.postcode)}</span></div>`:''}
+        </div>
+      </div>` : ''}
+
+      ${apn ? `
+      <div class="detail-sec">
+        <h4>Parcel — SBC Assessor</h4>
+        <div class="detail-grid">
+          <div class="d-item"><span class="d-lbl">APN</span><span class="d-val mono">${escHtml(apn)}</span></div>
+          ${land_use?`<div class="d-item"><span class="d-lbl">Land Use</span><span class="d-val">${escHtml(land_use)}</span></div>`:''}
+          ${year_built?`<div class="d-item"><span class="d-lbl">Year Built</span><span class="d-val">${escHtml(String(year_built))}</span></div>`:''}
+          ${sq_footage?`<div class="d-item"><span class="d-lbl">Sq Ft</span><span class="d-val">${fmt(sq_footage)}</span></div>`:''}
+          ${net_av?`<div class="d-item"><span class="d-lbl">Assessed Value</span><span class="d-val">$${fmt(net_av)}</span></div>`:''}
+        </div>
+      </div>` : ''}
+    </div>
+  `);
+
+  // Fetch building count asynchronously and fill in the pill
+  fetchBuildingCount(lat, lon, _bldgRadius).then(count => {
+    const el = document.getElementById('fwd-bldg-num');
+    if (el) el.textContent = count != null ? count.toLocaleString() : '—';
+  });
+
+  pushHistory({ type:'forward', query, matched_address, confidence, precision, lat, lon });
+}
+
+// ── Reverse geocode ───────────────────────────────────────────────────
+document.getElementById('reverse-btn').addEventListener('click', () => {
+  const lat = parseFloat(document.getElementById('lat-input').value);
+  const lon = parseFloat(document.getElementById('lon-input').value);
+  if (isNaN(lat)||isNaN(lon)) { alert('Enter valid lat/lon.'); return; }
+  doReverse(lat, lon);
+});
+
+async function doReverse(lat, lon) {
+  setBtnLoading('reverse-btn', 'reverse-btn-label', true);
+  try {
+    const r = await fetch(`${API}/reverse?lat=${lat}&lon=${lon}`);
+    renderReverse(await r.json(), lat, lon);
+  } catch(e) { showError(e.message); }
+  finally { setBtnLoading('reverse-btn', 'reverse-btn-label', false, 'Reverse Geocode'); }
+}
+
+async function renderReverse(data, lat, lon) {
+  clearLayers();
+  showResults();
+  // Switch to reverse tab visually
+  document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+  document.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
+  document.querySelector('[data-tab="reverse"]').classList.add('active');
+  document.getElementById('panel-reverse').classList.add('active');
+
+  const precision = data.precision || 'reverse';
+  const confidence = data.confidence;
+  const pm = precision === 'reverse' ? { label: 'Reverse', color: '#7c3aed' } : precMeta(precision);
+  const cc = confidence != null ? confColor(confidence) : '#7c3aed';
+
+  addLayer(L.circleMarker([lat,lon],{
+    radius:9, fillColor: pm.color, color:'#fff', weight:2.5, fillOpacity:1,
+  }).bindPopup(`${lat.toFixed(5)}, ${lon.toFixed(5)}`)).openPopup();
+
+  const parcel = data.parcel;
+  const building = data.building;
+  if (parcel?.apn) fetchAndDrawParcel(parcel.apn, '#16a34a');
+  if (building?.node_id) fetchAndDrawBuilding(building.node_id);
+
+  map.setView([lat, lon], 18);
+  _lastBldgPt = { lat, lon };
+
+  const confBreakdown = data.confidence_breakdown;
+
+  setResultHTML(`
+    <div class="result-card">
+      <div class="rc-header">
+        <div class="rc-title">Reverse Geocode</div>
+        <span class="prec-badge prec-${precision}">${pm.label}</span>
+      </div>
+
+      ${confidence != null ? `
+      <div class="conf-wrap">
+        <div class="conf-row">
+          <span class="conf-label-txt">Confidence</span>
+          <span class="conf-pct" style="color:${cc}">${pct(confidence)}</span>
+        </div>
+        <div class="conf-track"><div class="conf-fill" style="width:${confidence*100}%;background:${cc}"></div></div>
+      </div>` : ''}
+
+      <div class="coords-row">
+        <div class="coord"><span class="coord-lbl">Latitude</span><span class="coord-val">${lat.toFixed(6)}</span></div>
+        <div class="coord"><span class="coord-lbl">Longitude</span><span class="coord-val">${lon.toFixed(6)}</span></div>
+      </div>
+
+      ${buildingCountHTML('rev-bldg')}
+
+      <div class="detail-sec">
+        <h4>Nearest Address</h4>
+        <div class="detail-grid">
+          <div class="d-item" style="grid-column:1/-1">
+            <span class="d-val">${escHtml(data.nearest_address||'—')}</span>
+            ${data.address_distance_m!=null?`<span class="d-lbl">${data.address_distance_m.toFixed(0)} m away</span>`:''}
+          </div>
+        </div>
+      </div>
+      ${parcel?`
+      <div class="detail-sec">
+        <h4>Parcel ${parcel.containment===false?'(nearest)':'(containing)'}</h4>
+        <div class="detail-grid">
+          <div class="d-item"><span class="d-lbl">APN</span><span class="d-val mono">${escHtml(parcel.apn||'—')}</span></div>
+          <div class="d-item"><span class="d-lbl">Address</span><span class="d-val">${escHtml(parcel.situs1||'—')}</span></div>
+          ${parcel.land_use?`<div class="d-item"><span class="d-lbl">Land Use</span><span class="d-val">${escHtml(parcel.land_use)}</span></div>`:''}
+          ${parcel.acreage!=null?`<div class="d-item"><span class="d-lbl">Acreage</span><span class="d-val">${Number(parcel.acreage).toFixed(2)} ac</span></div>`:''}
+          ${parcel.year_built?`<div class="d-item"><span class="d-lbl">Year Built</span><span class="d-val">${escHtml(String(parcel.year_built))}</span></div>`:''}
+          ${parcel.sq_footage?`<div class="d-item"><span class="d-lbl">Sq Ft</span><span class="d-val">${fmt(parcel.sq_footage)}</span></div>`:''}
+          ${parcel.net_av?`<div class="d-item"><span class="d-lbl">Assessed Value</span><span class="d-val">$${fmt(parcel.net_av)}</span></div>`:''}
+        </div>
+      </div>`:''}
+      ${building?`
+      <div class="detail-sec">
+        <h4>Building ${building.containment===false?'(nearest)':'(at point)'}</h4>
+        <div class="detail-grid">
+          ${building.subtype?`<div class="d-item"><span class="d-lbl">Type</span><span class="d-val">${escHtml(building.subtype)}</span></div>`:''}
+          ${building.height!=null?`<div class="d-item"><span class="d-lbl">Height</span><span class="d-val">${Number(building.height).toFixed(1)} m</span></div>`:''}
+          ${building.num_floors!=null?`<div class="d-item"><span class="d-lbl">Floors</span><span class="d-val">${building.num_floors}</span></div>`:''}
+          ${building.distance_m!=null?`<div class="d-item"><span class="d-lbl">Distance</span><span class="d-val">${Number(building.distance_m).toFixed(0)} m</span></div>`:''}
+        </div>
+      </div>`:''}
+      ${data.road?`
+      <div class="detail-sec">
+        <h4>Nearest Road</h4>
+        <div class="detail-grid">
+          <div class="d-item"><span class="d-lbl">Name</span><span class="d-val">${escHtml(data.road)}</span></div>
+          ${data.road_distance_m!=null?`<div class="d-item"><span class="d-lbl">Distance</span><span class="d-val">${data.road_distance_m.toFixed(0)} m</span></div>`:''}
+        </div>
+      </div>`:''}
+    </div>
+  `);
+
+  // Fetch building count asynchronously
+  fetchBuildingCount(lat, lon, _bldgRadius).then(count => {
+    const el = document.getElementById('rev-bldg-num');
+    if (el) el.textContent = count != null ? count.toLocaleString() : '—';
+  });
+
+  pushHistory({ type:'reverse', query:`${lat.toFixed(4)}, ${lon.toFixed(4)}`,
+                matched_address: data.nearest_address||'', confidence, precision, lat, lon });
+}
+
+// ── Place search ──────────────────────────────────────────────────────
+const placeAC = makeAutocomplete(
+  'place-input', 'place-suggest',
+  async (q, cb) => {
+    try {
+      const r = await fetch(`${API}/places/suggest?q=${enc(q)}&limit=8`);
+      const d = await r.json();
+      cb(d.suggestions || []);
+    } catch(_) { cb([]); }
+  },
+  val => { if (val) doPlaceSearch(); }
+);
+
+document.getElementById('place-btn').addEventListener('click', doPlaceSearch);
+document.getElementById('place-input').addEventListener('keydown', e => {
+  if (e.key === 'Enter') { placeAC.close(); doPlaceSearch(); }
+});
+
+let _placeResults = [];
+let _selectedPlaceIdx = -1;
+
+async function doPlaceSearch() {
+  const q = document.getElementById('place-input').value.trim();
+  if (!q) return;
+  setBtnLoading('place-btn', 'place-btn-label', true);
+  try {
+    const r = await fetch(`${API}/places/search?q=${enc(q)}&limit=10`);
+    const data = await r.json();
+    _placeResults = data.results || [];
+    _selectedPlaceIdx = -1;
+    renderPlaceResults(q, _placeResults);
+  } catch(e) { showError(e.message); }
+  finally { setBtnLoading('place-btn', 'place-btn-label', false, 'Search Places'); }
+}
+
+function placeCardHTML(p, i) {
+  const gc = p.geocode || {};
+  const cc = confColor(gc.confidence || 0);
+  const pm = precMeta(gc.precision || '');
+  const matchColor = confColor(p.match_score);
+
+  // Geocode section
+  const geocodeBlock = gc.confidence != null ? `
+    <div class="place-geocode">
+      <div class="pgeo-header">
+        <span class="pgeo-label">Geocoding</span>
+        <span class="prec-badge prec-${gc.precision||''}" style="font-size:10px;padding:2px 7px">${pm.label}</span>
+      </div>
+      <div class="pgeo-conf-row">
+        <span class="pgeo-conf-num" style="color:${cc}">${pct(gc.confidence)}</span>
+        <div class="pgeo-conf-track"><div class="pgeo-conf-fill" style="width:${gc.confidence*100}%;background:${cc}"></div></div>
+      </div>
+      ${gc.matched_address ? `
+      <div class="pgeo-addr">
+        ${escHtml(gc.matched_address)}
+        ${gc.address_distance_m != null ? `<span class="dist">${gc.address_distance_m.toFixed(0)} m</span>` : ''}
+      </div>` : ''}
+      ${gc.apn ? `
+      <div class="pgeo-parcel">
+        <h5>Parcel — SBC Assessor</h5>
+        <div class="pgeo-parcel-grid">
+          <div class="pgeo-pi"><span class="pl">APN</span><span class="pv mono">${escHtml(gc.apn)}</span></div>
+          ${gc.land_use ? `<div class="pgeo-pi"><span class="pl">Land Use</span><span class="pv">${escHtml(gc.land_use)}</span></div>` : ''}
+          ${gc.year_built ? `<div class="pgeo-pi"><span class="pl">Year Built</span><span class="pv">${escHtml(String(gc.year_built))}</span></div>` : ''}
+          ${gc.sq_footage ? `<div class="pgeo-pi"><span class="pl">Sq Ft</span><span class="pv">${fmt(gc.sq_footage)}</span></div>` : ''}
+          ${gc.net_av ? `<div class="pgeo-pi"><span class="pl">Assessed Value</span><span class="pv">$${fmt(gc.net_av)}</span></div>` : ''}
+        </div>
+      </div>` : ''}
+    </div>` : '';
+
+  return `
+    <div class="place-card" id="pc-${i}" onclick="selectPlace(${i})">
+      <div class="place-identity">
+        <div class="place-identity-row">
+          <div class="place-name">${escHtml(p.name)}</div>
+          ${p.category ? `<span class="cat-badge">${escHtml(p.category.replace(/_/g,' '))}</span>` : ''}
+        </div>
+        <div class="place-meta">
+          <div class="place-score-bar">
+            <span class="place-score-num" style="color:${matchColor};font-size:12px">${pct(p.match_score)}</span>
+            <div class="bar-track"><div class="bar-fill" style="width:${p.match_score*100}%;background:${matchColor}"></div></div>
+            <span class="place-score-num">name match</span>
+          </div>
+          <span class="place-coords">${p.lat.toFixed(4)}, ${p.lon.toFixed(4)}</span>
+        </div>
+        ${(p.phone||p.website) ? `
+        <div class="place-contact">
+          ${p.phone ? `<span>📞 ${escHtml(p.phone)}</span>` : ''}
+          ${p.website ? `<a href="${escAttr(p.website)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">🌐 Website</a>` : ''}
+        </div>` : ''}
+      </div>
+      ${geocodeBlock}
+    </div>`;
+}
+
+function renderPlaceResults(query, results) {
+  clearLayers();
+  showResults();
+
+  if (!results.length) {
+    setResultHTML(`<div class="place-no-results">No places found for <b>${escHtml(query)}</b></div>`);
+    return;
+  }
+
+  // Color-code markers by geocoding confidence
+  const placeMarkers = results.map((p, i) => {
+    const gc = p.geocode || {};
+    const markerColor = gc.confidence != null ? confColor(gc.confidence) : '#f59e0b';
+    const pm = precMeta(gc.precision || '');
+    const marker = L.circleMarker([p.lat, p.lon], {
+      radius: 8, fillColor: markerColor, color: '#fff', weight: 2.5, fillOpacity: 1,
+    }).bindPopup(`
+      <b>${escHtml(p.name)}</b><br>
+      ${p.category ? `<span style="color:#6b7280;font-size:11px">${escHtml(p.category.replace(/_/g,' '))}</span><br>` : ''}
+      ${gc.confidence != null ? `Geocode: <b>${pct(gc.confidence)}</b> · ${pm.label}` : ''}
+      ${gc.matched_address ? `<br><span style="font-size:11px">${escHtml(gc.matched_address)}</span>` : ''}
+    `).on('click', () => selectPlace(i));
+    addLayer(marker);
+    return marker;
+  });
+
+  const group = L.featureGroup(placeMarkers);
+  map.fitBounds(group.getBounds().pad(0.3));
+
+  const cardsHTML = results.map((p, i) => placeCardHTML(p, i)).join('');
+
+  setResultHTML(`
+    <div class="place-count">${results.length} result${results.length!==1?'s':''} for <b>${escHtml(query)}</b></div>
+    <div class="place-list">${cardsHTML}</div>
+  `);
+
+  pushHistory({ type:'places', query, matched_address: results[0]?.name||'',
+    confidence: results[0]?.geocode?.confidence ?? results[0]?.match_score ?? null,
+    precision:'place', lat: results[0]?.lat, lon: results[0]?.lon });
+}
+
+function selectPlace(i) {
+  _selectedPlaceIdx = i;
+  const p = _placeResults[i];
+  if (!p) return;
+  document.querySelectorAll('.place-card').forEach((el, j) => el.classList.toggle('selected', j === i));
+
+  // Re-draw all markers, highlighting the selected one
+  // (markers already added; just open popup on the right one)
+  const allMarkers = layers.filter(l => l instanceof L.CircleMarker);
+  if (allMarkers[i]) allMarkers[i].openPopup();
+
+  map.setView([p.lat, p.lon], 17);
+
+  // Draw parcel polygon if geocoded to a parcel
+  const gc = p.geocode || {};
+  if (gc.apn) fetchAndDrawParcel(gc.apn, confColor(gc.confidence));
+}
+
+// ── Geometry overlays ─────────────────────────────────────────────────
+async function fetchAndDrawParcel(apn, color) {
+  try {
+    const r = await fetch(`${API}/parcel/${enc(apn)}/geometry`);
+    if (!r.ok) return;
+    const gj = await r.json();
+    addLayer(L.geoJSON(gj, { style: { color, weight: 2.5, fillOpacity: .1, dashArray: '6 4' } }));
+  } catch(_) {}
+}
+
+async function fetchAndDrawBuilding(nodeId) {
+  try {
+    const r = await fetch(`${API}/building/${enc(nodeId)}/geometry`);
+    if (!r.ok) return;
+    const gj = await r.json();
+    addLayer(L.geoJSON(gj, { style: { color:'#2563eb', weight:2, fillColor:'#2563eb', fillOpacity:.18 } }));
+  } catch(_) {}
+}
+
+// ── History ───────────────────────────────────────────────────────────
+const history = [];
+function pushHistory(item) {
+  history.unshift(item);
+  if (history.length > 6) history.pop();
+  renderHistory();
+}
+function renderHistory() {
+  const wrap = document.getElementById('history-wrap');
+  const list = document.getElementById('history-list');
+  if (!history.length) { wrap.style.display='none'; return; }
+  wrap.style.display = 'block';
+  list.innerHTML = history.map((h,i) => {
+    const confStr = h.confidence != null
+      ? `<span class="hist-badge" style="color:${confColor(h.confidence)}">${pct(h.confidence)}</span>`
+      : `<span class="hist-badge" style="color:var(--muted)">${h.type==='places'?'🔎':'↩'}</span>`;
+    return `<div class="history-item" onclick="recallHistory(${i})">
+      <span>${escHtml(h.query)}</span>${confStr}
+    </div>`;
+  }).join('');
+}
+function recallHistory(i) {
+  const h = history[i];
+  if (h.type==='forward') {
+    document.getElementById('addr-input').value = h.query;
+    document.querySelector('[data-tab="forward"]').click();
+    doGeocode();
+  } else if (h.type==='reverse') {
+    document.getElementById('lat-input').value = h.lat.toFixed(6);
+    document.getElementById('lon-input').value = h.lon.toFixed(6);
+    document.querySelector('[data-tab="reverse"]').click();
+    doReverse(h.lat, h.lon);
+  } else {
+    document.getElementById('place-input').value = h.query;
+    document.querySelector('[data-tab="places"]').click();
+    doPlaceSearch();
+  }
+}
+
+// ── Health ────────────────────────────────────────────────────────────
+async function checkHealth() {
+  const dot = document.getElementById('status-dot');
+  const txt = document.getElementById('status-text');
+  try {
+    const r = await fetch(`${API}/health`);
+    const d = await r.json();
+    dot.style.background = '#16a34a';
+    txt.innerHTML =
+      `${fmt(d.address_count)} addresses · ${fmt(d.parcel_count)} parcels · ` +
+      `${fmt(d.building_count)} buildings · ${fmt(d.place_count||0)} places` +
+      (d.graph_edges ? ` · ${fmt(d.graph_edges)} graph edges` : '');
+  } catch(_) {
+    dot.style.background = '#dc2626';
+    txt.textContent = 'Engine offline — uvicorn api.main:app --port 8090';
+  }
+}
+checkHealth();
+
+// ── Helpers ───────────────────────────────────────────────────────────
+function showResults() {
+  document.getElementById('empty-state').style.display = 'none';
+  document.getElementById('result-container').style.display = 'block';
+}
+function setResultHTML(html) { document.getElementById('result-container').innerHTML = html; }
+function notFoundCard(q) {
+  return `<div class="result-card"><div class="rc-header"><div class="rc-not-found">No result for "${escHtml(q)}"</div></div><div class="detail-sec"><p style="color:var(--muted);font-size:12px;line-height:1.5">Try fewer components or check spelling. For place names, use the Places tab.</p></div></div>`;
+}
+function showError(msg) {
+  showResults();
+  setResultHTML(`<div class="result-card"><div class="rc-header"><div class="rc-not-found">Error</div></div><div class="detail-sec"><p>${escHtml(msg)}</p></div></div>`);
+}
+function setBtnLoading(btnId, labelId, loading, label) {
+  const btn = document.getElementById(btnId);
+  document.getElementById(labelId).innerHTML = loading ? '<span class="spinner"></span>' : escHtml(label||'');
+  btn.disabled = loading;
+}
+function pct(v) { return `${(v*100).toFixed(0)}%`; }
+function fmt(v) { return Number(v).toLocaleString(); }
+function enc(s) { return encodeURIComponent(s); }
+function escHtml(s) { return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+function escAttr(s) { return String(s).replace(/"/g,'&quot;'); }
+</script>
+</body>
+</html>
